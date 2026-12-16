@@ -227,7 +227,7 @@ body{background:radial-gradient(ellipse at 18% 18%,#203f31 0,transparent 48%),ra
     <section class="scene" aria-label="Сцена">
       <svg id="tree" viewBox="0 0 1200 860" role="img" aria-label="Родословное дерево имени"></svg>
       <div id="arena" hidden></div>
-      <div class="legend" id="legend"></div><p class="note" style="text-align:center;padding:0 12px">Ветви объединяют формы одной именной традиции; не каждая линия означает доказанный переход между языками.</p><div class="tools" id="sceneTools"><button id="expandTree" type="button">⛶ На весь экран</button><button id="saveTree" type="button">↓ Сохранить дерево</button></div>
+      <div class="legend" id="legend"></div><p class="note" style="text-align:center;padding:0 12px">Ветви объединяют формы одной именной традиции; не каждая линия означает доказанный переход между языками.</p><div class="tools" id="sceneTools"><button id="expandTree" type="button">⛶ На весь экран</button><button id="saveTree" type="button" title="Скачать PNG высокого разрешения">↓ Сохранить дерево (PNG)</button></div>
     </section>
     <aside class="panel" id="panel" aria-live="polite"></aside>
   </div>
@@ -920,7 +920,63 @@ function awardsView(){nav('awards');const n=ST.leaves,r=rankOf(n),got=Object.key
 /* ---------- инструменты атласа ---------- */
 $('#expandTree').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $('.scene').requestFullscreen()}catch(e){toast('<div><b>Полноэкранный режим недоступен</b></div>')}};
 document.addEventListener('fullscreenchange',()=>{$('#expandTree').textContent=document.fullscreenElement?'Выйти из полноэкранного режима':'⛶ На весь экран'});
-$('#saveTree').onclick=()=>{const svg=$('#tree').cloneNode(true);svg.setAttribute('xmlns','http://www.w3.org/2000/svg');const style=document.createElementNS('http://www.w3.org/2000/svg','style');style.textContent=':root{--gold:#edc879;--gold2:#ffe0a0;--f-d:Georgia,serif;--f-b:Arial,sans-serif}.bn{font:800 22px Arial;fill:#10261E;text-anchor:middle}.bl{font:500 13.5px Arial;fill:#31483b;text-anchor:middle}.tl{font:500 15px Arial;fill:#CFE0D8;paint-order:stroke;stroke:#0B1C26;stroke-width:4px}'+(svg.classList.contains('compact')?'.bn{font-size:30px}.bl{font-size:18px}.tl{display:none}':'');svg.prepend(style);const bg=document.createElementNS('http://www.w3.org/2000/svg','rect');const [x,y,w,h]=svg.getAttribute('viewBox').split(' ');for(const [k,v] of Object.entries({x,y,width:w,height:h,fill:'#102c26'}))bg.setAttribute(k,v);svg.insertBefore(bg,style.nextSibling);const url=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml'}));const a=document.createElement('a');a.href=url;a.download='Дерево-имён.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)};
+// Экспортируем только растровое изображение: PNG не содержит сценариев или сетевых ссылок.
+$('#saveTree').onclick=async()=>{
+  const button=$('#saveTree'), source=$('#tree');
+  if(button.disabled||!source.childElementCount)return;
+  button.disabled=true;button.textContent='Подготовка PNG…';
+  let svgURL, pngURL, link;
+  try{
+    const svg=source.cloneNode(true), ns='http://www.w3.org/2000/svg';
+    const [x,y,w,h]=source.getAttribute('viewBox').trim().split(/\s+/).map(Number);
+    if(![x,y,w,h].every(Number.isFinite)||w<=0||h<=0)throw new Error('Invalid viewBox');
+    // Дерево уже находится в DOM. Не загружаем шрифты или изображения из сети.
+    svg.querySelectorAll('script,foreignObject,image,feImage,style,a').forEach(el=>el.remove());
+    for(const el of [svg,...svg.querySelectorAll('*')]){
+      for(const attr of [...el.attributes]){
+        const name=attr.localName.toLowerCase(), value=attr.value;
+        if(name.startsWith('on')||(name==='href'&&!value.startsWith('#'))||[...value.matchAll(/url\(\s*['"]?([^'"\s)]+)['"]?\s*\)/gi)].some(m=>!m[1].startsWith('#')))el.removeAttributeNode(attr);
+      }
+    }
+    svg.setAttribute('xmlns',ns);svg.setAttribute('width',w);svg.setAttribute('height',h);
+    const css=getComputedStyle(document.documentElement);
+    const vars=['--gold','--gold2','--ink','--soft','--bad'].map(k=>k+':'+css.getPropertyValue(k).trim()).join(';');
+    const style=document.createElementNS(ns,'style');
+    style.textContent=':root{'+vars+';--f-d:Georgia,serif;--f-b:Arial,sans-serif}'+
+      '*{animation:none!important;transition:none!important}'+
+      '.bn{font:800 22px Arial,sans-serif;fill:#10261E;text-anchor:middle}'+
+      '.bl{font:500 13.5px Arial,sans-serif;fill:#31483b;text-anchor:middle}'+
+      '.tl{font:500 15px Arial,sans-serif;fill:#CFE0D8;paint-order:stroke;stroke:#0B1C26;stroke-width:4px;stroke-linejoin:round}'+
+      '.lf.miss rect{opacity:.55}.lf.ask .ring{opacity:1}.lf.hl .ring{stroke:var(--gold2);stroke-width:4;opacity:1}'+
+      (svg.classList.contains('compact')?'.bn{font-size:30px}.bl{font-size:18px}.tl{display:none}':'');
+    svg.prepend(style);
+    const bg=document.createElementNS(ns,'rect');
+    for(const [k,v] of Object.entries({x,y,width:w,height:h,fill:'#102c26'}))bg.setAttribute(k,v);
+    svg.insertBefore(bg,style.nextSibling);
+    svgURL=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml;charset=utf-8'}));
+    const image=new Image();
+    await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=()=>reject(new Error('Image render failed'));image.src=svgURL});
+    const canvas=document.createElement('canvas'), scale=3;
+    canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
+    const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Canvas unavailable');
+    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    const png=await new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('PNG encoding failed')),'image/png'));
+    pngURL=URL.createObjectURL(png);
+    link=document.createElement('a');link.href=pngURL;
+    const name=['home','tree','card'].includes(activeView)?(source.getAttribute('aria-label')||'').replace(/^Родословное дерево имени\s*/,'').trim():'';
+    const page=(document.querySelector('#legend span:last-of-type')?.textContent||'').match(/Ветви (\d+) из \d+/);
+    link.download='Дерево-имён'+(name?'-'+name.replace(/[^\p{L}\p{N} _-]/gu,''):'')+(page?'-ветви-'+page[1]:'')+'.png';
+    document.body.appendChild(link);link.click();
+    setTimeout(()=>URL.revokeObjectURL(pngURL),30000);
+  }catch(err){
+    if(pngURL)URL.revokeObjectURL(pngURL);
+    console.error('Ошибка экспорта PNG',err);
+    toast('<div><b>Не удалось сохранить дерево</b><span>Попробуйте ещё раз или откройте сайт в другом браузере.</span></div>');
+  }finally{
+    if(svgURL)URL.revokeObjectURL(svgURL);if(link)link.remove();
+    button.disabled=false;button.textContent='↓ Сохранить дерево (PNG)';
+  }
+};
 /* ---------- старт ---------- */
 updRank();
 const boot=()=>{const h=(location.hash||'').slice(1);if(['kin','pairs','fall','path','names','awards'].includes(h))go(h);else home()};
